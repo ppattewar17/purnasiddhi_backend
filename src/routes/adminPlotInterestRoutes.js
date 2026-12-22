@@ -8,7 +8,9 @@ import {
     deletePlotInterest,
     updateSortingStatus,
     bulkUpdateSortingStatus,
-    getLeadsByPlot
+    getLeadsByPlot,
+    addFollowUp,
+    getFollowUps
 } from '../controllers/adminPlotInterestController.js';
 import { protect, adminOnly } from '../middleware/authMiddleware.js';
 
@@ -35,6 +37,10 @@ router.get('/', getAllPlotInterests);
 
 // @route   GET /api/admin/plot-interests/:id
 router.get('/:id', getPlotInterestById);
+
+// @route   GET/POST /api/admin/plot-interests/:id/follow-ups
+router.get('/:id/follow-ups', getFollowUps);
+router.post('/:id/follow-ups', addFollowUp);
 
 // @route   PUT /api/admin/plot-interests/:id/status
 router.put('/:id/status', updatePlotInterestStatus);

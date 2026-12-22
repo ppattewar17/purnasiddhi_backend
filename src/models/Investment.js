@@ -22,6 +22,43 @@ const investmentSchema = new mongoose.Schema({
         required: true
     },
 
+    // Which investment category the enquiry is for (matches the Services page sub-services)
+    serviceCategory: {
+        type: String,
+        enum: ['PLOT_DEVELOPMENT', 'JOINT_VENTURE', 'FARMHOUSE', 'COMMERCIAL', 'WAREHOUSE', 'HOSPITALITY', 'OTHER'],
+        index: true
+    },
+
+    // Who is enquiring: someone bringing capital, a landowner bringing land, or someone with a project
+    partnerRole: {
+        type: String,
+        enum: ['INVESTOR', 'LANDOWNER', 'PROJECT_OWNER'],
+        default: 'INVESTOR'
+    },
+
+    // Land offered by a landowner (joint development / land pooling)
+    landDetails: {
+        location: String,
+        city: String,
+        totalArea: { type: Number, min: 0 },
+        areaUnit: { type: String, enum: ['SQ_FT', 'SQ_M', 'ACRE', 'GUNTHA', 'HECTARE'] },
+        surveyNumber: String,
+        landType: { type: String, enum: ['AGRICULTURAL', 'NON_AGRICULTURAL', 'NA_IN_PROCESS', 'NOT_SURE'] },
+        has712Extract: Boolean,
+        clearTitle: { type: String, enum: ['YES', 'NO', 'NOT_SURE'] },
+        preferredModel: { type: String, enum: ['AREA_SHARING', 'REVENUE_SHARING', 'OUTRIGHT_SALE', 'OPEN_TO_DISCUSS'] }
+    },
+
+    // How and when the customer wants to be contacted
+    contactPreference: {
+        mode: { type: String, enum: ['CALL', 'WHATSAPP', 'EMAIL', 'MEETING'] },
+        bestTime: { type: String, enum: ['MORNING', 'AFTERNOON', 'EVENING', 'ANYTIME'] }
+    },
+
+    // Customer acknowledged the risk disclaimer (no assured returns)
+    disclaimerAccepted: { type: Boolean, default: false },
+    disclaimerAcceptedAt: Date,
+
     // Investor Details
     investorDetails: {
         investorType: {
@@ -45,7 +82,15 @@ const investmentSchema = new mongoose.Schema({
 
     // Investment Capacity
     investmentCapacity: {
-        minimumInvestment: { type: Number, required: true },
+        // Required for investors; landowners bring land instead of capital
+        minimumInvestment: {
+            type: Number,
+            min: 0,
+            required: function () {
+                // investmentCapacity is a nested path, so 'this' is the Investment document
+                return !this.partnerRole || this.partnerRole === 'INVESTOR';
+            }
+        },
         maximumInvestment: Number,
         preferredInvestmentType: {
             type: String,
@@ -59,7 +104,7 @@ const investmentSchema = new mongoose.Schema({
     projectPreferences: {
         projectType: {
             type: [String],
-            enum: ['RESIDENTIAL', 'COMMERCIAL', 'MIXED_USE', 'AGRICULTURAL', 'INDUSTRIAL']
+            enum: ['RESIDENTIAL', 'COMMERCIAL', 'MIXED_USE', 'AGRICULTURAL', 'INDUSTRIAL', 'HOSPITALITY', 'WAREHOUSING']
         },
         preferredLocations: [String],
         minimumProjectSize: String,
@@ -294,13 +339,20 @@ investmentSchema.index({ status: 1, createdAt: -1 });
 investmentSchema.index({ customerId: 1, status: 1 });
 investmentSchema.index({ investmentType: 1 });
 
-// Generate unique case ID
-investmentSchema.pre('save', async function (next) {
+// Generate unique case ID. Runs before validation, because caseId is a required field.
+investmentSchema.pre('validate', async function (next) {
     if (!this.caseId) {
         const year = new Date().getFullYear();
         const month = String(new Date().getMonth() + 1).padStart(2, '0');
-        const count = await mongoose.model('Investment').countDocuments();
-        this.caseId = `INV-${year}${month}-${String(count + 1).padStart(5, '0')}`;
+        const prefix = `INV-${year}${month}-`;
+        const latest = await mongoose
+            .model('Investment')
+            .findOne({ caseId: new RegExp(`^${prefix}`) })
+            .sort({ caseId: -1 })
+            .select('caseId')
+            .lean();
+        const nextNumber = latest ? parseInt(latest.caseId.slice(prefix.length), 10) + 1 : 1;
+        this.caseId = `${prefix}${String(nextNumber).padStart(5, '0')}`;
     }
     next();
 });

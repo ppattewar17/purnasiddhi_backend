@@ -1,27 +1,128 @@
 import Investment from '../models/Investment.js';
 
 // Create investment case
+// Copy only the listed keys from a plain object (ignores anything else the client sends)
+const pick = (source, keys) => {
+    if (!source || typeof source !== 'object' || Array.isArray(source)) return undefined;
+    const out = {};
+    keys.forEach((key) => {
+        if (source[key] !== undefined && source[key] !== '') out[key] = source[key];
+    });
+    return Object.keys(out).length ? out : undefined;
+};
+
+const trimString = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : undefined);
+
 export const createInvestment = async (req, res) => {
     try {
+        const body = req.body || {};
+
+        if (body.disclaimerAccepted !== true) {
+            return res.status(400).json({
+                success: false,
+                error: 'Please confirm you have read the investment risk disclaimer'
+            });
+        }
+
+        // Customers may only set the enquiry fields below. Review, approval, due diligence,
+        // agreement and progress fields are managed by the admin team.
+        const projectPreferences = pick(body.projectPreferences, [
+            'projectType',
+            'preferredLocations',
+            'minimumProjectSize',
+            'maximumProjectSize',
+            'developmentStage'
+        ]);
+        if (projectPreferences?.preferredLocations) {
+            projectPreferences.preferredLocations = []
+                .concat(projectPreferences.preferredLocations)
+                .map((l) => trimString(String(l), 100))
+                .filter(Boolean)
+                .slice(0, 20);
+        }
+
+        const projectProposal = pick(body.projectProposal, [
+            'projectName',
+            'projectLocation',
+            'totalProjectCost',
+            'landCost',
+            'developmentCost',
+            'projectedRevenue',
+            'projectDuration',
+            'profitSharingRatio',
+            'description'
+        ]);
+        if (projectProposal?.description) projectProposal.description = trimString(projectProposal.description, 3000);
+
         const investment = new Investment({
-            ...req.body,
             customerId: req.user.id,
-            status: 'PENDING'
+            status: 'PENDING',
+            investmentType: body.investmentType,
+            serviceCategory: body.serviceCategory,
+            partnerRole: body.partnerRole,
+            investorDetails: pick(body.investorDetails, [
+                'investorType',
+                'fullName',
+                'companyName',
+                'contactNumber',
+                'email',
+                'gstNumber'
+            ]),
+            investmentCapacity: pick(body.investmentCapacity, [
+                'minimumInvestment',
+                'maximumInvestment',
+                'preferredInvestmentType',
+                'investmentHorizon',
+                'expectedReturns'
+            ]),
+            projectPreferences,
+            projectProposal,
+            landDetails: pick(body.landDetails, [
+                'location',
+                'city',
+                'totalArea',
+                'areaUnit',
+                'surveyNumber',
+                'landType',
+                'has712Extract',
+                'clearTitle',
+                'preferredModel'
+            ]),
+            contactPreference: pick(body.contactPreference, ['mode', 'bestTime']),
+            disclaimerAccepted: true,
+            disclaimerAcceptedAt: new Date(),
+            remarks: trimString(body.remarks, 2000)
         });
+
+        const max = investment.investmentCapacity?.maximumInvestment;
+        const min = investment.investmentCapacity?.minimumInvestment;
+        if (max !== undefined && min !== undefined && max < min) {
+            return res.status(400).json({
+                success: false,
+                error: 'Maximum investment cannot be less than minimum investment'
+            });
+        }
 
         await investment.save();
 
         res.status(201).json({
             success: true,
-            message: 'Investment case created successfully',
+            message: 'Investment enquiry submitted successfully',
             data: { investment }
         });
     } catch (error) {
+        if (error.name === 'ValidationError' || error.name === 'CastError') {
+            const errors = Object.values(error.errors || {}).map((e) => ({ field: e.path, message: e.message }));
+            return res.status(400).json({
+                success: false,
+                error: 'Some details are missing or invalid',
+                errors
+            });
+        }
         console.error('Create investment error:', error);
         res.status(500).json({
             success: false,
-            error: 'Failed to create investment case',
-            details: error.message
+            error: 'Failed to create investment case'
         });
     }
 };
@@ -79,7 +180,22 @@ export const updateInvestment = async (req, res) => {
             });
         }
 
-        Object.assign(investment, req.body);
+        // Customers can only edit their own enquiry details, never review/approval fields
+        const CUSTOMER_EDITABLE = [
+            'investmentType',
+            'serviceCategory',
+            'partnerRole',
+            'investorDetails',
+            'investmentCapacity',
+            'projectPreferences',
+            'projectProposal',
+            'landDetails',
+            'contactPreference',
+            'remarks'
+        ];
+        CUSTOMER_EDITABLE.forEach((key) => {
+            if (req.body[key] !== undefined) investment.set(key, req.body[key]);
+        });
         await investment.save();
 
         res.json({

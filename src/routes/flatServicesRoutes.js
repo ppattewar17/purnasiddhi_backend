@@ -1,6 +1,7 @@
 import express from 'express';
 import { body } from 'express-validator';
 import { protect } from '../middleware/authMiddleware.js';
+import { uploadPropertyPhotos } from '../middleware/uploadMiddleware.js';
 import {
     createNewFlatPurchaseRequest,
     createResaleFlatPurchaseRequest,
@@ -94,10 +95,11 @@ router.post(
     createInvestmentFlatRequest
 );
 
-// @route   POST /api/flat-services/sale
+// @route   POST /api/flat-services/sale  (multipart: form fields + up to 10 "photos")
 router.post(
     '/sale',
     protect,
+    uploadPropertyPhotos,
     [
         ...contactValidation,
         body('location').trim().notEmpty().withMessage('Location is required'),

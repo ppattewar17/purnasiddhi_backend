@@ -112,7 +112,7 @@ const plotInterestSchema = new mongoose.Schema(
         // Phase 2: Call Tracking
         lastCallResult: {
             type: String,
-            enum: ['VISIT_CONFIRMED', 'CALL_BACK_LATER', 'NO_ANSWER', 'NOT_INTERESTED'],
+            enum: ['VISIT_CONFIRMED', 'CALL_BACK_LATER', 'NO_ANSWER', 'NOT_INTERESTED', 'BUSY', 'WRONG_NUMBER'],
             required: false
         },
         lastCallDate: {

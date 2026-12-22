@@ -1,3 +1,4 @@
+import fs from 'fs';
 import { validationResult } from 'express-validator';
 import Case from '../models/Case.js';
 import CaseHistory from '../models/CaseHistory.js';
@@ -427,10 +428,18 @@ export const createInvestmentFlatRequest = async (req, res) => {
 // @desc    Create Flat Sale request
 // @route   POST /api/flat-services/sale
 // @access  Private
+// Remove uploaded files when a request is rejected, so orphan photos don't pile up on disk
+const removeUploadedFiles = (files) => {
+    (files || []).forEach((file) => {
+        fs.promises.unlink(file.path).catch(() => {});
+    });
+};
+
 export const createFlatSaleRequest = async (req, res) => {
     try {
         const errors = validationResult(req);
         if (!errors.isEmpty()) {
+            removeUploadedFiles(req.files);
             return res.status(400).json({
                 success: false,
                 errors: errors.array().map(err => ({
@@ -443,10 +452,13 @@ export const createFlatSaleRequest = async (req, res) => {
         const {
             ownerName,
             contactNumber,
+            fullName,
+            phoneNumber,
             email,
             preferredContactMethod,
             flatTitle,
             location,
+            locality,
             buildingName,
             bhkType,
             carpetArea,
@@ -464,18 +476,31 @@ export const createFlatSaleRequest = async (req, res) => {
 
         const caseId = await Case.generateCaseId();
 
+        // Flat photos uploaded with the request (stored with the case's other uploads)
+        const uploadedDocuments = (req.files || []).map((file) => ({
+            filename: file.filename,
+            originalName: file.originalname,
+            path: file.path,
+            size: file.size,
+            mimetype: file.mimetype,
+            uploadedBy: req.user._id,
+            uploadedAt: new Date()
+        }));
+
         const newCase = await Case.create({
             caseId,
             customerId: req.user._id,
             service: 'FLAT_SERVICES',
             subService: 'FLAT_SALE',
+            uploadedDocuments,
             requestData: {
-                ownerName,
-                contactNumber,
+                ownerName: ownerName || fullName,
+                contactNumber: contactNumber || phoneNumber,
                 email,
                 preferredContactMethod,
                 flatTitle,
                 location,
+                locality,
                 buildingName,
                 bhkType,
                 carpetArea,
@@ -503,7 +528,7 @@ export const createFlatSaleRequest = async (req, res) => {
             action: 'CREATED',
             newValue: { status: 'SUBMITTED' },
             performedBy: req.user._id,
-            description: 'Flat Sale request submitted'
+            description: `Flat Sale request submitted${uploadedDocuments.length ? ` with ${uploadedDocuments.length} photo(s)` : ''}`
         });
 
         res.status(201).json({
@@ -512,6 +537,7 @@ export const createFlatSaleRequest = async (req, res) => {
             data: { case: newCase.toCustomerObject() }
         });
     } catch (error) {
+        removeUploadedFiles(req.files);
         console.error('Create Flat Sale Error:', error);
         res.status(500).json({
             success: false,
