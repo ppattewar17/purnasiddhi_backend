@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { validationResult } from 'express-validator';
 import Case from '../models/Case.js';
 import CaseHistory from '../models/CaseHistory.js';
@@ -171,7 +172,7 @@ export const approvePlot = async (req, res) => {
         await CaseHistory.create({
             caseId: caseData._id,
             action: 'APPROVED',
-            oldValue: { approvalStatus: 'PENDING' },
+            previousValue: { approvalStatus: 'PENDING' },
             newValue: { approvalStatus: 'APPROVED', visibility },
             performedBy: req.user._id,
             description: `Plot request approved with ${visibility} visibility`
@@ -241,7 +242,7 @@ export const rejectPlot = async (req, res) => {
         await CaseHistory.create({
             caseId: caseData._id,
             action: 'REJECTED',
-            oldValue: { approvalStatus: caseData.approvalStatus },
+            previousValue: { approvalStatus: caseData.approvalStatus },
             newValue: { approvalStatus: 'REJECTED' },
             performedBy: req.user._id,
             description: `Plot request rejected. Reason: ${reason}`
@@ -305,7 +306,7 @@ export const updateVisibility = async (req, res) => {
         await CaseHistory.create({
             caseId: caseData._id,
             action: 'VISIBILITY_UPDATED',
-            oldValue: { visibility: oldVisibility },
+            previousValue: { visibility: oldVisibility },
             newValue: { visibility },
             performedBy: req.user._id,
             description: `Visibility changed from ${oldVisibility} to ${visibility}`
@@ -356,41 +357,90 @@ export const getRecentPlots = async (req, res) => {
 };
 
 
-// @desc    Update plot request (all fields editable)
+// @desc    Update a request (admin can edit every submitted detail, visibility and public listing info)
 // @route   PUT /api/admin/plots/:id/update
 // @access  Private/Admin
+const VISIBILITY_LEVELS = ['LOW', 'MEDIUM', 'HIGH'];
+const MAX_TEXT_LENGTH = 5000;
+
+// Keep only simple values the admin form can edit; reject keys that could be used for Mongo operators
+const sanitizeRequestData = (input) => {
+    const clean = {};
+    const rejected = [];
+    Object.entries(input || {}).forEach(([key, value]) => {
+        if (!key || key.startsWith('$') || key.includes('.') || key.length > 100) {
+            rejected.push(key);
+            return;
+        }
+        if (value === null || typeof value === 'boolean' || typeof value === 'number') {
+            if (typeof value === 'number' && !Number.isFinite(value)) {
+                rejected.push(key);
+                return;
+            }
+            clean[key] = value;
+        } else if (typeof value === 'string') {
+            clean[key] = value.trim().slice(0, MAX_TEXT_LENGTH);
+        } else {
+            rejected.push(key);
+        }
+    });
+    return { clean, rejected };
+};
+
+const sameValue = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
 export const updatePlotRequest = async (req, res) => {
     try {
-        const { requestData, visibility, approvalStatus, metadata } = req.body;
+        const { requestData, visibility, approvalStatus, metadata, publicArea, publicCity } = req.body || {};
+
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(400).json({ success: false, error: 'Invalid request ID' });
+        }
+        if (visibility !== undefined && !VISIBILITY_LEVELS.includes(visibility)) {
+            return res.status(400).json({ success: false, error: 'Visibility must be LOW, MEDIUM or HIGH' });
+        }
+        if (requestData !== undefined && (typeof requestData !== 'object' || requestData === null || Array.isArray(requestData))) {
+            return res.status(400).json({ success: false, error: 'Request details must be an object' });
+        }
 
         const caseData = await Case.findById(req.params.id);
 
         if (!caseData) {
             return res.status(404).json({
                 success: false,
-                error: 'Plot request not found'
+                error: 'Request not found'
             });
         }
 
-        // Store old values for history
-        const oldValues = {
-            requestData: caseData.requestData,
+        const before = {
+            requestData: { ...(caseData.requestData || {}) },
             visibility: caseData.visibility,
-            approvalStatus: caseData.approvalStatus
+            approvalStatus: caseData.approvalStatus,
+            publicArea: caseData.publicArea,
+            publicCity: caseData.publicCity
         };
 
-        // Update request data (all editable fields)
+        // Submitted details: merge edited simple fields over the existing ones
         if (requestData) {
-            caseData.requestData = {
-                ...caseData.requestData,
-                ...requestData
-            };
+            const { clean, rejected } = sanitizeRequestData(requestData);
+            if (rejected.length) {
+                return res.status(400).json({
+                    success: false,
+                    error: `These fields can't be edited here: ${rejected.join(', ')}`
+                });
+            }
+            caseData.requestData = { ...(caseData.requestData || {}), ...clean };
+            caseData.markModified('requestData');
         }
 
-        // Update visibility if provided
-        if (visibility) {
+        // Visibility can be changed at any time; it takes effect on the public listing once approved
+        if (visibility !== undefined) {
             caseData.visibility = visibility;
         }
+
+        // Area / city shown on the public Available Plots page
+        if (typeof publicArea === 'string') caseData.publicArea = publicArea.trim().slice(0, 200);
+        if (typeof publicCity === 'string') caseData.publicCity = publicCity.trim().slice(0, 200);
 
         // Update approval status if provided
         if (approvalStatus && ['PENDING', 'APPROVED', 'REJECTED'].includes(approvalStatus)) {
@@ -402,9 +452,12 @@ export const updatePlotRequest = async (req, res) => {
                 caseData.approvedBy = req.user._id;
                 caseData.approvedAt = new Date();
 
-                // Update public area and city
-                caseData.publicArea = requestData?.location || requestData?.preferredLocation || caseData.requestData?.location;
-                caseData.publicCity = requestData?.district || requestData?.preferredDistrict || caseData.requestData?.district || 'Pune';
+                if (typeof publicArea !== 'string') {
+                    caseData.publicArea = requestData?.location || requestData?.preferredLocation || caseData.requestData?.location;
+                }
+                if (typeof publicCity !== 'string') {
+                    caseData.publicCity = requestData?.district || requestData?.preferredDistrict || caseData.requestData?.district || 'Pune';
+                }
             } else if (approvalStatus === 'REJECTED') {
                 caseData.isPublicListing = false;
                 caseData.rejectedBy = req.user._id;
@@ -413,27 +466,54 @@ export const updatePlotRequest = async (req, res) => {
         }
 
         // Update metadata if provided
-        if (metadata) {
+        if (metadata && typeof metadata === 'object' && !Array.isArray(metadata)) {
             caseData.metadata = {
-                ...caseData.metadata,
+                ...(caseData.metadata?.toObject ? caseData.metadata.toObject() : caseData.metadata),
                 ...metadata
             };
         }
 
+        // Record only what actually changed
+        const changedFields = [];
+        const oldValue = {};
+        const newValue = {};
+        const afterRequestData = caseData.requestData || {};
+        new Set([...Object.keys(before.requestData), ...Object.keys(afterRequestData)]).forEach((key) => {
+            if (!sameValue(before.requestData[key], afterRequestData[key])) {
+                changedFields.push(key);
+                oldValue[key] = before.requestData[key];
+                newValue[key] = afterRequestData[key];
+            }
+        });
+        ['visibility', 'approvalStatus', 'publicArea', 'publicCity'].forEach((key) => {
+            if (!sameValue(before[key], caseData[key])) {
+                changedFields.push(key);
+                oldValue[key] = before[key];
+                newValue[key] = caseData[key];
+            }
+        });
+
+        if (changedFields.length === 0) {
+            const unchanged = await Case.findById(caseData._id)
+                .populate('customerId', 'fullName email phoneNumber')
+                .populate('approvedBy', 'fullName')
+                .populate('rejectedBy', 'fullName');
+            return res.json({
+                success: true,
+                message: 'No changes to save',
+                data: { case: unchanged, changedFields }
+            });
+        }
+
         await caseData.save();
 
-        // Create history entry
         await CaseHistory.create({
             caseId: caseData._id,
-            action: 'UPDATED',
-            oldValue: oldValues,
-            newValue: {
-                requestData: caseData.requestData,
-                visibility: caseData.visibility,
-                approvalStatus: caseData.approvalStatus
-            },
+            action: changedFields.length === 1 && changedFields[0] === 'visibility' ? 'VISIBILITY_UPDATED' : 'UPDATED',
+            previousValue: oldValue,
+            newValue,
             performedBy: req.user._id,
-            description: 'Plot request details updated by admin'
+            description: `Edited by admin: ${changedFields.join(', ')}`
         });
 
         const populatedCase = await Case.findById(caseData._id)
@@ -443,16 +523,20 @@ export const updatePlotRequest = async (req, res) => {
 
         res.json({
             success: true,
-            message: 'Plot request updated successfully',
+            message: 'Request updated successfully',
             data: {
-                case: populatedCase
+                case: populatedCase,
+                changedFields
             }
         });
     } catch (error) {
+        if (error.name === 'ValidationError' || error.name === 'CastError') {
+            return res.status(400).json({ success: false, error: error.message });
+        }
         console.error('Update Plot Request Error:', error);
         res.status(500).json({
             success: false,
-            error: 'Failed to update plot request'
+            error: 'Failed to update request'
         });
     }
 };
