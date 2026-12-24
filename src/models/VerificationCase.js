@@ -238,7 +238,9 @@ const verificationCaseSchema = new mongoose.Schema(
             ref: 'VerificationReport'
         },
         additionalNotes: String,
-        internalRemarks: String
+        internalRemarks: String,
+        // Shown to the customer when the admin rejects the request
+        rejectionReason: String
     },
     {
         timestamps: true

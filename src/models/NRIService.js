@@ -1,4 +1,11 @@
 import mongoose from 'mongoose';
+import { nextCaseId, monthPrefix } from '../utils/caseIdSequence.js';
+
+export const NRI_SERVICE_TYPES = [
+    'PROPERTY_INSPECTION', 'PURCHASE_ASSISTANCE', 'SALE_ASSISTANCE', 'DOCUMENT_COLLECTION',
+    'PROPERTY_MAINTENANCE', 'TENANT_COORDINATION', 'TENANT_MANAGEMENT',
+    'CONSTRUCTION_MONITORING', 'PERIODIC_REPORTS'
+];
 
 const nriServiceSchema = new mongoose.Schema({
     // Case Management
@@ -19,6 +26,8 @@ const nriServiceSchema = new mongoose.Schema({
     nriDetails: {
         fullName: { type: String, required: true },
         currentCountry: { type: String, required: true },
+        currentCity: String,
+        alternateContact: String,
         currentAddress: String,
         indianAddress: String,
         contactNumber: { type: String, required: true },
@@ -30,12 +39,16 @@ const nriServiceSchema = new mongoose.Schema({
     },
 
     // Service Type
+    // Main service (first one picked) — kept for lists and older code
     serviceType: {
         type: String,
-        enum: ['PROPERTY_INSPECTION', 'PURCHASE_ASSISTANCE', 'SALE_ASSISTANCE',
-            'DOCUMENT_COLLECTION', 'PROPERTY_MAINTENANCE', 'TENANT_COORDINATION',
-            'CONSTRUCTION_MONITORING', 'PERIODIC_REPORTS'],
+        enum: NRI_SERVICE_TYPES,
         required: true
+    },
+    // Every service the customer ticked
+    serviceTypes: {
+        type: [{ type: String, enum: NRI_SERVICE_TYPES }],
+        validate: [(list) => list.length > 0, 'Select at least one service']
     },
 
     // Property Details (if applicable)
@@ -43,7 +56,7 @@ const nriServiceSchema = new mongoose.Schema({
         hasProperty: { type: Boolean, default: false },
         propertyType: {
             type: String,
-            enum: ['PLOT', 'FLAT', 'HOUSE', 'COMMERCIAL', 'AGRICULTURAL']
+            enum: ['PLOT', 'FLAT', 'HOUSE', 'RESIDENTIAL', 'COMMERCIAL', 'AGRICULTURAL']
         },
         location: String,
         address: String,
@@ -51,9 +64,32 @@ const nriServiceSchema = new mongoose.Schema({
         area: String,
         currentStatus: {
             type: String,
-            enum: ['OCCUPIED', 'VACANT', 'RENTED', 'UNDER_CONSTRUCTION']
+            enum: ['OCCUPIED', 'OCCUPIED_BY_FAMILY', 'VACANT', 'RENTED', 'UNDER_CONSTRUCTION']
         }
     },
+
+    // Inspection asked for on the request form
+    inspectionRequest: {
+        inspectionType: {
+            type: String,
+            enum: ['INITIAL_INSPECTION', 'PERIODIC_INSPECTION', 'TENANT_VERIFICATION', 'CONSTRUCTION_PROGRESS']
+        },
+        urgency: { type: String, enum: ['NORMAL', 'URGENT', 'IMMEDIATE'] },
+        specificRequirements: String
+    },
+
+    // How the customer wants to receive updates
+    reportingPreferences: {
+        reportFrequency: {
+            type: String,
+            enum: ['WEEKLY', 'BI_WEEKLY', 'MONTHLY', 'QUARTERLY', 'AS_NEEDED']
+        },
+        preferredFormat: { type: String, default: 'EMAIL' },
+        includePhotos: { type: Boolean, default: false },
+        includeVideos: { type: Boolean, default: false }
+    },
+
+    additionalRequirements: String,
 
     // Property Inspection
     inspection: {
@@ -337,14 +373,16 @@ nriServiceSchema.index({ customerId: 1, status: 1 });
 nriServiceSchema.index({ serviceType: 1 });
 
 // Generate unique case ID
-nriServiceSchema.pre('save', async function (next) {
-    if (!this.caseId) {
-        const year = new Date().getFullYear();
-        const month = String(new Date().getMonth() + 1).padStart(2, '0');
-        const count = await mongoose.model('NRIService').countDocuments();
-        this.caseId = `NRI-${year}${month}-${String(count + 1).padStart(5, '0')}`;
+// Generate the case ID before validation runs (caseId is required)
+nriServiceSchema.pre('validate', async function (next) {
+    try {
+        if (!this.caseId) {
+            this.caseId = await nextCaseId(mongoose.model('NRIService'), monthPrefix('NRI'));
+        }
+        next();
+    } catch (error) {
+        next(error);
     }
-    next();
 });
 
 const NRIService = mongoose.model('NRIService', nriServiceSchema);

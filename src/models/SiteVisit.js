@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { nextCaseId, monthPrefix } from '../utils/caseIdSequence.js';
 
 const siteVisitSchema = new mongoose.Schema({
     // Case Management
@@ -18,9 +19,44 @@ const siteVisitSchema = new mongoose.Schema({
     // Site Visit Type
     visitType: {
         type: String,
-        enum: ['PROPERTY_INSPECTION', 'MEASUREMENT', 'FIELD_VERIFICATION', 'PROGRESS_MONITORING', 'SURVEY'],
+        enum: ['PROPERTY_INSPECTION', 'MEASUREMENT', 'FIELD_VERIFICATION', 'PROGRESS_MONITORING', 'PROGRESS_CHECK', 'CONSULTATION', 'SURVEY'],
         required: true
     },
+
+    // Customer contact (as entered on the request form)
+    customerDetails: {
+        fullName: { type: String, trim: true, required: true },
+        contactNumber: { type: String, trim: true, required: true },
+        email: { type: String, trim: true, lowercase: true },
+        alternateNumber: { type: String, trim: true }
+    },
+
+    // Why the visit is needed (request form)
+    visitPurpose: {
+        primaryPurpose: { type: String, trim: true },
+        specificRequirements: [String],
+        measurementRequired: { type: Boolean, default: false },
+        photographyRequired: { type: Boolean, default: false },
+        videoRequired: { type: Boolean, default: false },
+        surveyReportRequired: { type: Boolean, default: false }
+    },
+
+    // Measurement wanted by the customer (request form)
+    measurementDetails: {
+        measurementType: { type: String, enum: ['BOUNDARY', 'INTERNAL', 'CONSTRUCTION', 'FULL_SURVEY'] },
+        accuracyRequired: { type: String, enum: ['STANDARD', 'HIGH_PRECISION'] }
+    },
+
+    teamRequirements: {
+        engineerRequired: { type: Boolean, default: false },
+        surveyorRequired: { type: Boolean, default: false }
+    },
+
+    documentsToVerify: {
+        documents: [String]
+    },
+
+    additionalRequirements: { type: String, trim: true },
 
     // Property/Site Details
     siteDetails: {
@@ -29,6 +65,11 @@ const siteVisitSchema = new mongoose.Schema({
             enum: ['PLOT', 'FLAT', 'HOUSE', 'COMMERCIAL', 'AGRICULTURAL', 'UNDER_CONSTRUCTION']
         },
         location: { type: String, required: true },
+        village: String,
+        taluka: String,
+        district: String,
+        gatNumber: String,
+        approximateArea: String,
         address: String,
         surveyNumber: String,
         landmarks: String,
@@ -38,6 +79,11 @@ const siteVisitSchema = new mongoose.Schema({
 
     // Visit Scheduling
     scheduling: {
+        // Customer's preference from the request form
+        preferredDate: Date,
+        alternateDate: Date,
+        preferredTime: { type: String, enum: ['MORNING', 'AFTERNOON', 'EVENING', 'ANYTIME'] },
+        urgency: { type: String, enum: ['NORMAL', 'URGENT', 'IMMEDIATE'], default: 'NORMAL' },
         requestedDate: Date,
         requestedTimeSlot: {
             type: String,
@@ -331,14 +377,16 @@ siteVisitSchema.index({ customerId: 1, status: 1 });
 siteVisitSchema.index({ 'scheduling.scheduledDate': 1 });
 
 // Generate unique case ID
-siteVisitSchema.pre('save', async function (next) {
-    if (!this.caseId) {
-        const year = new Date().getFullYear();
-        const month = String(new Date().getMonth() + 1).padStart(2, '0');
-        const count = await mongoose.model('SiteVisit').countDocuments();
-        this.caseId = `VISIT-${year}${month}-${String(count + 1).padStart(5, '0')}`;
+// Generate the case ID before validation runs (caseId is required)
+siteVisitSchema.pre('validate', async function (next) {
+    try {
+        if (!this.caseId) {
+            this.caseId = await nextCaseId(mongoose.model('SiteVisit'), monthPrefix('VISIT'));
+        }
+        next();
+    } catch (error) {
+        next(error);
     }
-    next();
 });
 
 const SiteVisit = mongoose.model('SiteVisit', siteVisitSchema);

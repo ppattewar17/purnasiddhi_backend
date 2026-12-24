@@ -97,7 +97,15 @@ export const getVerificationStats = async (req, res) => {
 // @access  Private/Admin
 export const updateCaseStatus = async (req, res) => {
     try {
-        const { status, remarks } = req.body;
+        const { status, remarks, rejectionReason } = req.body;
+
+        const allowed = VerificationCase.schema.path('caseStatus').enumValues;
+        if (!allowed.includes(status)) {
+            return res.status(400).json({ success: false, error: 'Invalid status' });
+        }
+        if (status === 'REJECTED' && !String(rejectionReason || '').trim()) {
+            return res.status(400).json({ success: false, error: 'Rejection reason is required' });
+        }
 
         const verificationCase = await VerificationCase.findById(req.params.id);
 
@@ -114,6 +122,7 @@ export const updateCaseStatus = async (req, res) => {
         if (remarks) {
             verificationCase.internalRemarks = remarks;
         }
+        verificationCase.rejectionReason = status === 'REJECTED' ? String(rejectionReason).trim() : undefined;
 
         await verificationCase.save();
 

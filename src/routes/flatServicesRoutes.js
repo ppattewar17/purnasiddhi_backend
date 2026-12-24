@@ -109,10 +109,11 @@ router.post(
     createFlatSaleRequest
 );
 
-// @route   POST /api/flat-services/exclusive-sale
+// @route   POST /api/flat-services/exclusive-sale  (multipart: form fields + up to 10 "photos")
 router.post(
     '/exclusive-sale',
     protect,
+    uploadPropertyPhotos,
     [
         ...contactValidation,
         body('location').trim().notEmpty().withMessage('Location is required'),
@@ -135,10 +136,11 @@ router.post(
     createFlatRentTenantRequest
 );
 
-// @route   POST /api/flat-services/rent-landlord
+// @route   POST /api/flat-services/rent-landlord  (multipart: form fields + up to 10 "photos")
 router.post(
     '/rent-landlord',
     protect,
+    uploadPropertyPhotos,
     [
         ...contactValidation,
         body('propertyLocation').trim().notEmpty().withMessage('Property location is required'),

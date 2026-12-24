@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { nextCaseId, monthPrefix } from '../utils/caseIdSequence.js';
 
 const companyPartnershipSchema = new mongoose.Schema({
     // Case Management
@@ -187,6 +188,7 @@ const companyPartnershipSchema = new mongoose.Schema({
 
     // Project Timeline
     projectTimeline: {
+        expectedDuration: String, // as typed by the company, e.g. "18 months"
         proposedStartDate: Date,
         expectedCompletionDate: Date,
         phasedDevelopment: { type: Boolean, default: false },
@@ -253,6 +255,7 @@ const companyPartnershipSchema = new mongoose.Schema({
     assignedDate: Date,
 
     // Communication & Notes
+    additionalInfo: String, // company's own notes from the request form
     adminNotes: String,
     internalRemarks: String,
     communicationLog: [{
@@ -292,14 +295,16 @@ companyPartnershipSchema.index({ 'companyDetails.companyName': 1 });
 companyPartnershipSchema.index({ partnershipType: 1 });
 
 // Generate unique case ID
-companyPartnershipSchema.pre('save', async function (next) {
-    if (!this.caseId) {
-        const year = new Date().getFullYear();
-        const month = String(new Date().getMonth() + 1).padStart(2, '0');
-        const count = await mongoose.model('CompanyPartnership').countDocuments();
-        this.caseId = `CP-${year}${month}-${String(count + 1).padStart(5, '0')}`;
+// Generate the case ID before validation runs (caseId is required)
+companyPartnershipSchema.pre('validate', async function (next) {
+    try {
+        if (!this.caseId) {
+            this.caseId = await nextCaseId(mongoose.model('CompanyPartnership'), monthPrefix('CP'));
+        }
+        next();
+    } catch (error) {
+        next(error);
     }
-    next();
 });
 
 const CompanyPartnership = mongoose.model('CompanyPartnership', companyPartnershipSchema);

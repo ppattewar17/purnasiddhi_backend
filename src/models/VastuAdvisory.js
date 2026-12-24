@@ -1,4 +1,9 @@
 import mongoose from 'mongoose';
+import { nextCaseId, monthPrefix } from '../utils/caseIdSequence.js';
+
+// Service choices on the customer form
+export const VASTU_FORM_SERVICES = ['VASTU_CONSULTATION', 'MARKET_ANALYSIS', 'PROPERTY_ANALYSIS',
+    'INVESTMENT_ADVISORY', 'CONSTRUCTION_GUIDANCE', 'LOCATION_RECOMMENDATION'];
 
 const vastuAdvisorySchema = new mongoose.Schema({
     // Case Management
@@ -19,7 +24,7 @@ const vastuAdvisorySchema = new mongoose.Schema({
     advisoryType: {
         type: String,
         enum: ['VASTU_CONSULTATION', 'MARKET_ANALYSIS', 'PROPERTY_REQUIREMENT_ANALYSIS',
-            'CONSTRUCTION_PLANNING', 'INVESTMENT_ADVISORY', 'LEGAL_ADVISORY'],
+            'CONSTRUCTION_PLANNING', 'INVESTMENT_ADVISORY', 'LEGAL_ADVISORY', 'LOCATION_RECOMMENDATION'],
         required: true
     },
 
@@ -29,8 +34,62 @@ const vastuAdvisorySchema = new mongoose.Schema({
         contactNumber: { type: String, required: true },
         email: String,
         address: String,
-        occupation: String
+        occupation: String,
+        alternateNumber: String
     },
+
+    // ---- What the customer asked for on the website form ----
+    // (kept separate from the admin's own analysis sections further below)
+    serviceTypes: [{ type: String, enum: VASTU_FORM_SERVICES }],
+    vastuRequest: {
+        required: Boolean,
+        consultationType: { type: String, enum: ['RESIDENTIAL', 'COMMERCIAL', 'INDUSTRIAL', 'AGRICULTURAL'] },
+        propertyStatus: { type: String, enum: ['EXISTING', 'UNDER_CONSTRUCTION', 'PLANNING_STAGE'] },
+        specificConcerns: [String],
+        previousConsultation: Boolean
+    },
+    propertyInfo: {
+        hasProperty: Boolean,
+        propertyType: { type: String, enum: ['PLOT', 'HOUSE', 'FLAT', 'COMMERCIAL', 'FARM'] },
+        location: String,
+        plotSize: String,
+        facing: { type: String, enum: ['NORTH', 'SOUTH', 'EAST', 'WEST', 'NORTH_EAST', 'NORTH_WEST', 'SOUTH_EAST', 'SOUTH_WEST'] },
+        constructedArea: String,
+        numberOfFloors: Number
+    },
+    marketRequest: {
+        required: Boolean,
+        analysisType: { type: String, enum: ['CURRENT_MARKET_RATE', 'TREND_ANALYSIS', 'FUTURE_PROJECTION', 'COMPARATIVE_ANALYSIS'] },
+        targetLocations: [String],
+        propertyType: { type: String, enum: ['RESIDENTIAL', 'COMMERCIAL', 'AGRICULTURAL', 'INDUSTRIAL'] },
+        purpose: { type: String, enum: ['BUYING', 'SELLING', 'INVESTMENT', 'DEVELOPMENT'] }
+    },
+    investmentRequest: {
+        required: Boolean,
+        investmentBudget: Number,
+        investmentHorizon: String,
+        riskAppetite: { type: String, enum: ['LOW', 'MEDIUM', 'HIGH'] },
+        preferredPropertyTypes: [String],
+        preferredLocations: [String],
+        expectedReturns: String
+    },
+    constructionRequest: {
+        required: Boolean,
+        constructionType: { type: String, enum: ['NEW_CONSTRUCTION', 'RENOVATION', 'EXTENSION'] },
+        projectSize: String,
+        budget: Number,
+        timeline: String,
+        specificRequirements: String
+    },
+    locationRequest: {
+        required: Boolean,
+        purpose: { type: String, enum: ['RESIDENCE', 'BUSINESS', 'INVESTMENT', 'AGRICULTURE'] },
+        budget: Number,
+        preferredDistricts: [String],
+        essentialAmenities: [String],
+        distanceFromCity: String
+    },
+    additionalRequirements: String,
 
     // Vastu Consultation
     vastuConsultation: {
@@ -455,13 +514,10 @@ vastuAdvisorySchema.index({ status: 1, createdAt: -1 });
 vastuAdvisorySchema.index({ customerId: 1, status: 1 });
 vastuAdvisorySchema.index({ advisoryType: 1 });
 
-// Generate unique case ID
-vastuAdvisorySchema.pre('save', async function (next) {
+// Generate unique case ID (before validation, because caseId is required)
+vastuAdvisorySchema.pre('validate', async function (next) {
     if (!this.caseId) {
-        const year = new Date().getFullYear();
-        const month = String(new Date().getMonth() + 1).padStart(2, '0');
-        const count = await mongoose.model('VastuAdvisory').countDocuments();
-        this.caseId = `ADV-${year}${month}-${String(count + 1).padStart(5, '0')}`;
+        this.caseId = await nextCaseId(mongoose.model('VastuAdvisory'), monthPrefix('VAST'));
     }
     next();
 });

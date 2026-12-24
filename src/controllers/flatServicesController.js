@@ -553,6 +553,7 @@ export const createExclusiveSaleRequest = async (req, res) => {
     try {
         const errors = validationResult(req);
         if (!errors.isEmpty()) {
+            removeUploadedFiles(req.files);
             return res.status(400).json({
                 success: false,
                 errors: errors.array().map(err => ({
@@ -577,6 +578,9 @@ export const createExclusiveSaleRequest = async (req, res) => {
             propertyAge,
             furnishingStatus,
             parkingSpaces,
+            locality,
+            possessionStatus,
+            propertyDescription,
             expectedAskingPrice,
             saleTimeline,
             previousBrokerInvolvement,
@@ -586,14 +590,26 @@ export const createExclusiveSaleRequest = async (req, res) => {
 
         const caseId = await Case.generateCaseId();
 
+        // Flat photos uploaded with the listing (shown on Available Properties)
+        const uploadedDocuments = (req.files || []).map((file) => ({
+            filename: file.filename,
+            originalName: file.originalname,
+            path: file.path,
+            size: file.size,
+            mimetype: file.mimetype,
+            uploadedBy: req.user._id,
+            uploadedAt: new Date()
+        }));
+
         const newCase = await Case.create({
             caseId,
             customerId: req.user._id,
             service: 'FLAT_SERVICES',
             subService: 'EXCLUSIVE_SALE',
+            uploadedDocuments,
             requestData: {
-                ownerName,
-                contactNumber,
+                ownerName: ownerName || req.body.fullName,
+                contactNumber: contactNumber || req.body.phoneNumber,
                 email,
                 flatTitle,
                 location,
@@ -606,6 +622,9 @@ export const createExclusiveSaleRequest = async (req, res) => {
                 propertyAge,
                 furnishingStatus,
                 parkingSpaces,
+                locality,
+                possessionStatus,
+                propertyDescription,
                 expectedAskingPrice,
                 saleTimeline,
                 previousBrokerInvolvement,
@@ -635,6 +654,7 @@ export const createExclusiveSaleRequest = async (req, res) => {
             data: { case: newCase.toCustomerObject() }
         });
     } catch (error) {
+        removeUploadedFiles(req.files);
         console.error('Create Exclusive Sale Error:', error);
         res.status(500).json({
             success: false,
@@ -736,6 +756,7 @@ export const createFlatRentLandlordRequest = async (req, res) => {
     try {
         const errors = validationResult(req);
         if (!errors.isEmpty()) {
+            removeUploadedFiles(req.files);
             return res.status(400).json({
                 success: false,
                 errors: errors.array().map(err => ({
@@ -750,9 +771,15 @@ export const createFlatRentLandlordRequest = async (req, res) => {
             contactNumber,
             email,
             propertyLocation,
+            locality,
+            flatTitle,
             buildingName,
             bhkType,
             carpetArea,
+            builtUpArea,
+            floor,
+            totalFloors,
+            propertyAge,
             monthlyRent,
             securityDeposit,
             maintenanceCharges,
@@ -766,19 +793,37 @@ export const createFlatRentLandlordRequest = async (req, res) => {
 
         const caseId = await Case.generateCaseId();
 
+        // Flat photos uploaded with the listing (shown on Available Properties)
+        const uploadedDocuments = (req.files || []).map((file) => ({
+            filename: file.filename,
+            originalName: file.originalname,
+            path: file.path,
+            size: file.size,
+            mimetype: file.mimetype,
+            uploadedBy: req.user._id,
+            uploadedAt: new Date()
+        }));
+
         const newCase = await Case.create({
             caseId,
             customerId: req.user._id,
             service: 'FLAT_SERVICES',
             subService: 'FLAT_RENT_LANDLORD',
+            uploadedDocuments,
             requestData: {
-                ownerName,
-                contactNumber,
+                ownerName: ownerName || req.body.fullName,
+                contactNumber: contactNumber || req.body.phoneNumber,
                 email,
                 propertyLocation,
+                locality,
+                flatTitle,
                 buildingName,
                 bhkType,
                 carpetArea,
+                builtUpArea,
+                floor,
+                totalFloors,
+                propertyAge,
                 monthlyRent,
                 securityDeposit,
                 maintenanceCharges,
@@ -811,6 +856,7 @@ export const createFlatRentLandlordRequest = async (req, res) => {
             data: { case: newCase.toCustomerObject() }
         });
     } catch (error) {
+        removeUploadedFiles(req.files);
         console.error('Create Flat Rent Landlord Error:', error);
         res.status(500).json({
             success: false,

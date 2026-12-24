@@ -2,7 +2,6 @@ import PlotInterest from '../models/PlotInterest.js';
 import LeadNote from '../models/LeadNote.js';
 import LeadActivity from '../models/LeadActivity.js';
 import Meeting from '../models/Meeting.js';
-import FollowUpTicket from '../models/FollowUpTicket.js';
 import Case from '../models/Case.js';
 import User from '../models/User.js';
 
@@ -216,14 +215,6 @@ export const getLeadById = async (req, res) => {
             .sort({ date: 1 })
             .lean();
 
-        // Get pending follow-ups
-        const pendingFollowUps = await FollowUpTicket.find({
-            leadId: lead._id,
-            status: { $in: ['OPEN', 'IN_PROGRESS'] }
-        })
-            .sort({ dueDate: 1 })
-            .lean();
-
         // Get other interests by this customer
         const otherInterests = await PlotInterest.find({
             customerId: lead.customerId._id,
@@ -240,7 +231,6 @@ export const getLeadById = async (req, res) => {
                 notes,
                 activities,
                 upcomingMeetings,
-                pendingFollowUps,
                 otherInterests
             }
         });

@@ -1,6 +1,20 @@
 import PlotInterest from '../models/PlotInterest.js';
 import LeadActivity from '../models/LeadActivity.js';
-import Case from '../models/Case.js';
+import mongoose from 'mongoose';
+import Case, { listingCategoryFilter } from '../models/Case.js';
+
+// Customers only ever see the public (visibility-filtered) view of a listing:
+// never the seller's name, phone, email or full submitted details.
+const toCustomerPlotView = (plot) => {
+    if (!plot || typeof plot !== 'object' || !plot._id) return plot;
+    const doc = plot instanceof Case ? plot : Case.hydrate(plot);
+    return { ...doc.toPublicListing(), approvalStatus: doc.approvalStatus };
+};
+
+const withCustomerPlotView = (interest) => {
+    const plain = interest?.toObject ? interest.toObject() : interest;
+    return plain ? { ...plain, plotId: toCustomerPlotView(plain.plotId) } : plain;
+};
 
 // @desc    Submit plot interest (User)
 // @route   POST /api/plot-interests
@@ -55,12 +69,19 @@ export const submitPlotInterest = async (req, res) => {
             }
         }
 
-        // Check if plot exists
-        const plot = await Case.findById(plotId);
+        // Interest can only be registered on an approved public listing (plot or flat)
+        const plot = mongoose.Types.ObjectId.isValid(plotId)
+            ? await Case.findOne({
+                  _id: plotId,
+                  approvalStatus: 'APPROVED',
+                  isPublicListing: true,
+                  ...listingCategoryFilter(null)
+              })
+            : null;
         if (!plot) {
             return res.status(404).json({
                 success: false,
-                error: 'Plot not found'
+                error: 'Property not found'
             });
         }
 
@@ -73,7 +94,7 @@ export const submitPlotInterest = async (req, res) => {
         if (existingInterest) {
             return res.status(400).json({
                 success: false,
-                error: 'You have already expressed interest in this plot',
+                error: 'You have already expressed interest in this property',
                 data: {
                     interest: existingInterest
                 }
@@ -117,7 +138,7 @@ export const submitPlotInterest = async (req, res) => {
         // Populate the interest with user and plot details
         const populatedInterest = await PlotInterest.findById(interest._id)
             .populate('customerId', 'fullName email phoneNumber')
-            .populate('plotId', 'caseId requestData metadata');
+            .populate('plotId');
 
         res.status(201).json({
             success: true,
@@ -125,7 +146,7 @@ export const submitPlotInterest = async (req, res) => {
                 ? `Your interest has been registered successfully with a lead score of ${interest.leadScore}/100. Our team will contact you shortly.`
                 : 'Your interest has been registered successfully. Our team will contact you shortly.',
             data: {
-                interest: populatedInterest,
+                interest: withCustomerPlotView(populatedInterest),
                 leadScore: interest.leadScore,
                 isQualified: interest.isQualified
             }
@@ -136,7 +157,7 @@ export const submitPlotInterest = async (req, res) => {
         if (error.code === 11000) {
             return res.status(400).json({
                 success: false,
-                error: 'You have already expressed interest in this plot'
+                error: 'You have already expressed interest in this property'
             });
         }
 
@@ -164,7 +185,7 @@ export const getMyInterests = async (req, res) => {
 
         const [interests, total] = await Promise.all([
             PlotInterest.find(query)
-                .populate('plotId', 'caseId requestData metadata approvalStatus visibility publicArea publicCity')
+                .populate('plotId')
                 .populate('assignedTo', 'fullName email')
                 .sort({ createdAt: -1 })
                 .skip(skip)
@@ -180,7 +201,7 @@ export const getMyInterests = async (req, res) => {
             page: parseInt(page),
             pages: Math.ceil(total / limit),
             data: {
-                interests
+                interests: interests.map(withCustomerPlotView)
             }
         });
     } catch (error) {
@@ -233,7 +254,7 @@ export const getInterestById = async (req, res) => {
             success: true,
             data: {
                 interest: {
-                    ...interest,
+                    ...(req.user.role === 'ADMIN' ? interest : withCustomerPlotView(interest)),
                     upcomingMeetings
                 }
             }

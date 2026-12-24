@@ -1,6 +1,5 @@
 import PlotInterest from '../models/PlotInterest.js';
 import Meeting from '../models/Meeting.js';
-import FollowUpTicket from '../models/FollowUpTicket.js';
 import Case from '../models/Case.js';
 
 // @desc    Get dashboard overview statistics
@@ -82,17 +81,6 @@ export const getDashboardOverview = async (req, res) => {
             status: 'SCHEDULED'
         });
 
-        // Pending follow-ups
-        const pendingFollowUps = await FollowUpTicket.countDocuments({
-            status: { $in: ['OPEN', 'IN_PROGRESS'] }
-        });
-
-        // Overdue follow-ups
-        const overdueFollowUps = await FollowUpTicket.countDocuments({
-            status: { $in: ['OPEN', 'IN_PROGRESS', 'WAITING_FOR_CUSTOMER'] },
-            dueDate: { $lt: today }
-        });
-
         // Conversion statistics
         const convertedLeads = statusObj['CONVERTED'] || 0;
         const conversionRate = totalLeads > 0 ? ((convertedLeads / totalLeads) * 100).toFixed(2) : 0;
@@ -120,8 +108,6 @@ export const getDashboardOverview = async (req, res) => {
                     hotLeads: priorityObj['HOT'] || 0,
                     todayMeetings,
                     upcomingSiteVisits,
-                    pendingFollowUps,
-                    overdueFollowUps,
                     convertedLeads,
                     conversionRate
                 },

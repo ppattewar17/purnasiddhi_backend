@@ -1,16 +1,37 @@
 import FarmDevelopment from '../models/FarmDevelopment.js';
+import { pickFields, sendSaveError } from '../utils/requestHelpers.js';
+
+// Work items the customer can tick; only "required" (and the farmhouse budget) come from the form
+const WORK_ITEMS = ['farmhouseConstruction', 'compoundWall', 'gardenLandscaping', 'swimmingPool', 'internalRoads', 'plantation', 'lightingSystem'];
 
 export const createFarmDevelopment = async (req, res) => {
     try {
+        const data = pickFields(req.body, ['ownerDetails', 'farmDetails', 'expectedTimeline', 'additionalRequirements']);
+        data.servicesRequired = (Array.isArray(req.body.servicesRequired) ? req.body.servicesRequired : [])
+            .map((s) => pickFields(s, ['serviceName', 'description', 'priority']));
+        WORK_ITEMS.forEach((item) => {
+            if (req.body[item]) data[item] = { required: !!req.body[item].required };
+        });
+        const budget = Number(req.body.estimatedBudget ?? req.body.farmhouseConstruction?.budget);
+        if (Number.isFinite(budget) && budget > 0) {
+            data.estimatedBudget = budget;
+            if (data.farmhouseConstruction?.required) data.farmhouseConstruction.budget = budget;
+        }
+        if (data.additionalRequirements === undefined && req.body.remarks) data.additionalRequirements = req.body.remarks;
+
+        if (data.servicesRequired.length === 0) {
+            return res.status(400).json({ success: false, error: 'Please select at least one development service' });
+        }
+
         const farmDevelopment = new FarmDevelopment({
-            ...req.body,
+            ...data,
             customerId: req.user._id,
             status: 'PENDING'
         });
         await farmDevelopment.save();
         res.status(201).json({ success: true, message: 'Farm development case created successfully', data: { farmDevelopment } });
     } catch (error) {
-        res.status(500).json({ success: false, error: 'Failed to create farm development', details: error.message });
+        sendSaveError(res, error, 'Failed to create farm development');
     }
 };
 

@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { nextCaseId, monthPrefix } from '../utils/caseIdSequence.js';
 
 const legalAssistanceSchema = new mongoose.Schema({
     caseId: {
@@ -127,12 +128,16 @@ legalAssistanceSchema.index({ serviceType: 1 });
 legalAssistanceSchema.index({ createdAt: -1 });
 
 // Generate case ID
-legalAssistanceSchema.pre('save', async function(next) {
-    if (!this.caseId) {
-        const count = await mongoose.models.LegalAssistance.countDocuments();
-        this.caseId = `LEGAL-${Date.now()}-${(count + 1).toString().padStart(5, '0')}`;
+// Generate the case ID before validation runs (caseId is required)
+legalAssistanceSchema.pre('validate', async function (next) {
+    try {
+        if (!this.caseId) {
+            this.caseId = await nextCaseId(mongoose.model('LegalAssistance'), monthPrefix('LEGAL'));
+        }
+        next();
+    } catch (error) {
+        next(error);
     }
-    next();
 });
 
 // Add status history entry

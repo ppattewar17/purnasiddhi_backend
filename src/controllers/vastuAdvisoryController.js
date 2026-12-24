@@ -1,62 +1,106 @@
-import VastuAdvisory from '../models/VastuAdvisory.js';
+import VastuAdvisory, { VASTU_FORM_SERVICES } from '../models/VastuAdvisory.js';
+import { sendSaveError } from '../utils/requestHelpers.js';
+
+// Form service -> main advisory type used for admin filtering
+const ADVISORY_TYPE_OF = {
+    VASTU_CONSULTATION: 'VASTU_CONSULTATION',
+    MARKET_ANALYSIS: 'MARKET_ANALYSIS',
+    PROPERTY_ANALYSIS: 'PROPERTY_REQUIREMENT_ANALYSIS',
+    INVESTMENT_ADVISORY: 'INVESTMENT_ADVISORY',
+    CONSTRUCTION_GUIDANCE: 'CONSTRUCTION_PLANNING',
+    LOCATION_RECOMMENDATION: 'LOCATION_RECOMMENDATION'
+};
+
+const toList = (value) => (Array.isArray(value) ? value : String(value || '').split(','))
+    .map((v) => String(v).trim()).filter(Boolean);
+const toNumber = (value) => {
+    if (value === '' || value === null || value === undefined) return undefined;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : undefined;
+};
+const section = (src, build) => (src && typeof src === 'object' && src.required !== false ? build(src) : undefined);
 
 export const createVastuAdvisory = async (req, res) => {
     try {
-        // Generate caseId
-        const year = new Date().getFullYear();
-        const month = String(new Date().getMonth() + 1).padStart(2, '0');
-        const count = await VastuAdvisory.countDocuments({
-            caseId: new RegExp(`^VAST-${year}${month}`)
-        });
-        const caseId = `VAST-${year}${month}-${String(count + 1).padStart(5, '0')}`;
+        const body = req.body || {};
+        const customer = body.customerDetails || body.clientDetails || {};
+        if (!String(customer.fullName || '').trim() || !String(customer.contactNumber || '').trim()) {
+            return res.status(400).json({ success: false, error: 'Full name and contact number are required' });
+        }
 
-        // Handle serviceType array - use first element as advisoryType
-        const advisoryData = {
-            ...req.body,
-            caseId,
+        // The form sends serviceType as a list of ticked services
+        const serviceTypes = toList(body.serviceTypes || body.serviceType)
+            .filter((s) => VASTU_FORM_SERVICES.includes(s));
+        if (!serviceTypes.length) {
+            return res.status(400).json({ success: false, error: 'Please select at least one service' });
+        }
+
+        // Only the customer's own fields are copied; status, approval, assignment etc. are never taken from the request
+        const vastuAdvisory = new VastuAdvisory({
             customerId: req.user.id,
-            status: 'PENDING'
-        };
-
-        // Convert serviceType array to advisoryType (required by schema)
-        if (req.body.serviceType && Array.isArray(req.body.serviceType) && req.body.serviceType.length > 0) {
-            advisoryData.advisoryType = req.body.serviceType[0];
-            delete advisoryData.serviceType;
-        } else if (!advisoryData.advisoryType) {
-            // Default if not provided
-            advisoryData.advisoryType = 'VASTU_CONSULTATION';
-        }
-
-        // Map customerDetails to clientDetails (schema expects clientDetails)
-        if (req.body.customerDetails) {
-            advisoryData.clientDetails = {
-                fullName: req.body.customerDetails.fullName,
-                contactNumber: req.body.customerDetails.contactNumber,
-                email: req.body.customerDetails.email,
-                address: req.body.customerDetails.address || ''
-            };
-            delete advisoryData.customerDetails;
-        }
-
-        // Fix vastuConsultation.consultationType mapping
-        // Frontend sends: RESIDENTIAL, COMMERCIAL, etc.
-        // Schema expects: SITE_SELECTION, EXISTING_PROPERTY, CONSTRUCTION_PLAN, RENOVATION, REMEDIES
-        if (advisoryData.vastuConsultation && advisoryData.vastuConsultation.consultationType) {
-            const typeMap = {
-                'RESIDENTIAL': 'EXISTING_PROPERTY',
-                'COMMERCIAL': 'EXISTING_PROPERTY',
-                'INDUSTRIAL': 'EXISTING_PROPERTY',
-                'AGRICULTURAL': 'EXISTING_PROPERTY'
-            };
-            advisoryData.vastuConsultation.consultationType = typeMap[advisoryData.vastuConsultation.consultationType] || 'EXISTING_PROPERTY';
-        }
-
-        const vastuAdvisory = new VastuAdvisory(advisoryData);
+            advisoryType: ADVISORY_TYPE_OF[serviceTypes[0]],
+            serviceTypes,
+            clientDetails: {
+                fullName: String(customer.fullName).trim(),
+                contactNumber: String(customer.contactNumber).trim(),
+                email: customer.email,
+                address: customer.address,
+                alternateNumber: customer.alternateNumber
+            },
+            vastuRequest: section(body.vastuConsultation, (v) => ({
+                required: true,
+                consultationType: v.consultationType,
+                propertyStatus: v.propertyStatus,
+                specificConcerns: toList(v.specificConcerns),
+                previousConsultation: !!v.previousConsultation
+            })),
+            propertyInfo: body.propertyDetails && body.propertyDetails.hasProperty ? {
+                hasProperty: true,
+                propertyType: body.propertyDetails.propertyType,
+                location: body.propertyDetails.location,
+                plotSize: body.propertyDetails.plotSize,
+                facing: body.propertyDetails.facing,
+                constructedArea: body.propertyDetails.constructedArea,
+                numberOfFloors: toNumber(body.propertyDetails.numberOfFloors)
+            } : undefined,
+            marketRequest: section(body.marketAnalysis, (m) => ({
+                required: true,
+                analysisType: m.analysisType,
+                targetLocations: toList(m.targetLocations),
+                propertyType: m.propertyType,
+                purpose: m.purpose
+            })),
+            investmentRequest: section(body.investmentAdvisory, (i) => ({
+                required: true,
+                investmentBudget: toNumber(i.investmentBudget),
+                investmentHorizon: i.investmentHorizon,
+                riskAppetite: i.riskAppetite,
+                preferredPropertyTypes: toList(i.preferredPropertyTypes || i.preferredPropertyType),
+                preferredLocations: toList(i.preferredLocations),
+                expectedReturns: i.expectedReturns
+            })),
+            constructionRequest: section(body.constructionGuidance, (c) => ({
+                required: true,
+                constructionType: c.constructionType,
+                projectSize: c.projectSize,
+                budget: toNumber(c.budget),
+                timeline: c.timeline,
+                specificRequirements: c.specificRequirements
+            })),
+            locationRequest: section(body.locationRecommendation, (l) => ({
+                required: true,
+                purpose: l.purpose,
+                budget: toNumber(l.budget),
+                preferredDistricts: toList(l.preferredDistricts),
+                essentialAmenities: toList(l.essentialAmenities),
+                distanceFromCity: l.distanceFromCity
+            })),
+            additionalRequirements: body.additionalRequirements
+        });
         await vastuAdvisory.save();
         res.status(201).json({ success: true, message: 'Advisory request created successfully', data: { vastuAdvisory } });
     } catch (error) {
-        console.error('Create Vastu Advisory Error:', error);
-        res.status(500).json({ success: false, error: 'Failed to create advisory', details: error.message });
+        return sendSaveError(res, error, 'Failed to create advisory');
     }
 };
 
@@ -181,7 +225,8 @@ export const updateApprovalStatus = async (req, res) => {
             advisory.status = 'IN_PROGRESS';
             advisory.visibility = visibility || 'MEDIUM';
         } else if (approvalStatus === 'REJECTED') {
-            advisory.status = 'REJECTED';
+            // 'REJECTED' is not a valid status value; the approval field carries the rejection
+            advisory.status = 'CANCELLED';
             advisory.rejectionReason = rejectionReason;
         }
 

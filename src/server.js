@@ -30,7 +30,6 @@ import plotInterestRoutes from './routes/plotInterestRoutes.js';
 import adminPlotInterestRoutes from './routes/adminPlotInterestRoutes.js';
 import adminLeadRoutes from './routes/adminLeadRoutes.js';
 import meetingRoutes from './routes/meetingRoutes.js';
-import followUpRoutes from './routes/followUpRoutes.js';
 import callHistoryRoutes from './routes/callHistoryRoutes.js';
 
 dotenv.config();
@@ -96,7 +95,6 @@ app.use('/api/plot-interests', plotInterestRoutes);
 app.use('/api/admin/plot-interests', adminPlotInterestRoutes);
 app.use('/api/admin/leads', adminLeadRoutes);
 app.use('/api/admin/meetings', meetingRoutes);
-app.use('/api/admin/followups', followUpRoutes);
 app.use('/api/admin/call-history', callHistoryRoutes);
 
 // Health check

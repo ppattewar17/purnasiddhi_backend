@@ -9,12 +9,31 @@ import User from '../models/User.js';
 // @access  Private/Admin
 export const getDashboardStats = async (req, res) => {
     try {
-        const [pending, approved, rejected, publicListings] = await Promise.all([
+        const [pending, approved, rejected, publicListings, grouped] = await Promise.all([
             Case.countDocuments({ approvalStatus: 'PENDING' }),
             Case.countDocuments({ approvalStatus: 'APPROVED' }),
             Case.countDocuments({ approvalStatus: 'REJECTED' }),
-            Case.countDocuments({ approvalStatus: 'APPROVED', isPublicListing: true })
+            Case.countDocuments({ approvalStatus: 'APPROVED', isPublicListing: true }),
+            // Plot / flat split for the dashboard
+            Case.aggregate([
+                { $match: { service: { $in: ['PLOT_SERVICES', 'FLAT_SERVICES'] } } },
+                {
+                    $group: {
+                        _id: '$service',
+                        total: { $sum: 1 },
+                        pending: { $sum: { $cond: [{ $eq: ['$approvalStatus', 'PENDING'] }, 1, 0] } },
+                        approved: { $sum: { $cond: [{ $eq: ['$approvalStatus', 'APPROVED'] }, 1, 0] } },
+                        publicListings: { $sum: { $cond: [{ $and: [{ $eq: ['$approvalStatus', 'APPROVED'] }, '$isPublicListing'] }, 1, 0] } }
+                    }
+                }
+            ])
         ]);
+
+        const emptyCategory = { total: 0, pending: 0, approved: 0, publicListings: 0 };
+        const byCategory = { PLOT: { ...emptyCategory }, FLAT: { ...emptyCategory } };
+        grouped.forEach(({ _id, ...counts }) => {
+            byCategory[_id === 'FLAT_SERVICES' ? 'FLAT' : 'PLOT'] = counts;
+        });
 
         res.json({
             success: true,
@@ -22,7 +41,8 @@ export const getDashboardStats = async (req, res) => {
                 pending,
                 approved,
                 rejected,
-                publicListings
+                publicListings,
+                byCategory
             }
         });
     } catch (error) {
@@ -148,13 +168,24 @@ export const approvePlot = async (req, res) => {
         }
 
         // Extract public area and city from request data
-        const publicArea = caseData.requestData?.preferredLocation ||
+        let publicArea = caseData.requestData?.preferredLocation ||
             caseData.requestData?.location ||
             caseData.metadata?.location;
-        const publicCity = caseData.requestData?.preferredDistrict ||
+        let publicCity = caseData.requestData?.preferredDistrict ||
             caseData.requestData?.district ||
             caseData.requestData?.city ||
             'Pune'; // Default city
+
+        // Flat listings store "City" + locality, or "City (Area1, Area2)"
+        if (caseData.service === 'FLAT_SERVICES') {
+            const rd = caseData.requestData || {};
+            const raw = String(rd.location || rd.propertyLocation || caseData.metadata?.location || '').trim();
+            const match = raw.match(/^(.*?)\s*\((.+)\)\s*$/);
+            const city = (match ? match[1] : raw).trim();
+            const area = String(rd.locality || (match ? match[2] : '') || '').trim();
+            publicArea = area || city || publicArea;
+            publicCity = (area && city) || publicCity;
+        }
 
         // Update case
         caseData.approvalStatus = 'APPROVED';

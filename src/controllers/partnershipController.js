@@ -1,10 +1,31 @@
 import Partnership from '../models/Partnership.js';
+import { pickFields, sendSaveError } from '../utils/requestHelpers.js';
+
+// Selling type on the form -> partnership type used by the admin side
+const PARTNERSHIP_TYPE_BY_SELLING = {
+    SOLE_SELLING: 'SOLE_SELLING',
+    EXCLUSIVE: 'EXCLUSIVE_MANDATE',
+    OPEN_LISTING: 'PROPERTY_OWNER_ONBOARDING'
+};
 
 // Create new partnership case
 export const createPartnership = async (req, res) => {
     try {
+        const data = pickFields(req.body, ['ownerDetails', 'propertyDetails', 'pricing', 'sellingTerms', 'additionalInfo']);
+        if (data.pricing) data.pricing = pickFields(data.pricing, ['expectedPrice', 'negotiable']);
+
+        // The form sends document checkboxes as an object; uploads use the documents array
+        const docs = req.body.documents;
+        if (docs && typeof docs === 'object' && !Array.isArray(docs)) {
+            data.documentsAvailable = pickFields(docs, ['has712', 'has8A', 'hasFerfar', 'hasTitleSearch', 'hasZoneCertificate', 'hasSurveyMap']);
+        }
+
+        const sellingType = data.sellingTerms?.sellingType;
+        const partnershipType = PARTNERSHIP_TYPE_BY_SELLING[sellingType] || req.body.partnershipType || 'PROPERTY_OWNER_ONBOARDING';
+
         const partnership = new Partnership({
-            ...req.body,
+            ...data,
+            partnershipType,
             customerId: req.user.id,
             status: 'PENDING'
         });
@@ -17,12 +38,7 @@ export const createPartnership = async (req, res) => {
             data: { partnership }
         });
     } catch (error) {
-        console.error('Create partnership error:', error);
-        res.status(500).json({
-            success: false,
-            error: 'Failed to create partnership case',
-            details: error.message
-        });
+        sendSaveError(res, error, 'Failed to create partnership case');
     }
 };
 

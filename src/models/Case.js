@@ -1,5 +1,22 @@
 import mongoose from 'mongoose';
 
+// Flat requests that describe a flat the owner is offering (sale or rent).
+// Only these become public flat listings; flat *purchase* requests are buyer
+// requirements and are never listed, even when approved.
+export const LISTABLE_FLAT_SUB_SERVICES = ['FLAT_SALE', 'EXCLUSIVE_SALE', 'FLAT_RENT_LANDLORD'];
+export const PROPERTY_CATEGORIES = ['PLOT', 'FLAT'];
+
+// Mongo filter selecting public listings of one category (or both when omitted)
+export const listingCategoryFilter = (category) => {
+    const plot = { service: 'PLOT_SERVICES' };
+    const flat = { service: 'FLAT_SERVICES', subService: { $in: LISTABLE_FLAT_SUB_SERVICES } };
+    if (category === 'PLOT') return plot;
+    if (category === 'FLAT') return flat;
+    return { $or: [plot, flat] };
+};
+
+export const categoryOfCase = (caseDoc) => (caseDoc?.service === 'FLAT_SERVICES' ? 'FLAT' : 'PLOT');
+
 const caseSchema = new mongoose.Schema(
     {
         caseId: {
@@ -183,8 +200,80 @@ caseSchema.methods.toCustomerObject = function () {
     return caseObj;
 };
 
+// Public photo list for a listing (images only)
+caseSchema.methods.publicPhotos = function () {
+    return (this.uploadedDocuments || [])
+        .filter((doc) => /^image\//.test(doc.mimetype || ''))
+        .map((doc) => ({
+            filename: doc.filename,
+            url: `/api/public/plots/${this._id}/photos/${encodeURIComponent(doc.filename)}`
+        }));
+};
+
+// Public view of a flat listing. Owner name, phone, email, exact address and
+// building name are never exposed.
+caseSchema.methods.toPublicFlatListing = function () {
+    const visibility = this.visibility;
+    const rd = this.requestData || {};
+    const isRent = this.subService === 'FLAT_RENT_LANDLORD';
+
+    const base = {
+        _id: this._id,
+        caseId: this.caseId,
+        service: this.service,
+        subService: this.subService,
+        category: 'FLAT',
+        listingType: isRent ? 'RENT' : 'SALE',
+        visibility,
+        publicArea: this.publicArea,
+        publicCity: this.publicCity,
+        bhkType: rd.bhkType,
+        createdAt: this.createdAt
+    };
+
+    if (visibility !== 'MEDIUM' && visibility !== 'HIGH') {
+        return {
+            ...base,
+            description: `Flat ${isRent ? 'for rent' : 'for sale'} in this area. Contact for details.`,
+            photos: [],
+            limitedInfo: true
+        };
+    }
+
+    const medium = {
+        ...base,
+        propertyType: rd.bhkType ? `${rd.bhkType} Flat` : 'Flat',
+        title: rd.flatTitle,
+        carpetArea: rd.carpetArea,
+        builtUpArea: rd.builtUpArea,
+        floor: rd.floor,
+        totalFloors: rd.totalFloors,
+        propertyAge: rd.propertyAge,
+        furnishingStatus: rd.furnishingStatus,
+        parkingSpaces: rd.parkingSpaces,
+        description:
+            rd.propertyDescription || rd.additionalInformation || rd.additionalDetails || 'Flat available',
+        photos: this.publicPhotos(),
+        limitedInfo: false
+    };
+
+    if (visibility === 'MEDIUM') return medium;
+
+    return {
+        ...medium,
+        price: isRent ? rd.monthlyRent : rd.askingPrice || rd.expectedAskingPrice,
+        priceLabel: isRent ? 'Monthly rent' : 'Asking price',
+        securityDeposit: isRent ? rd.securityDeposit : undefined,
+        maintenanceCharges: isRent ? rd.maintenanceCharges : undefined,
+        availableFrom: isRent ? rd.availableFrom : undefined,
+        possessionStatus: rd.possessionStatus
+    };
+};
+
 // Method to get public listing based on visibility
 caseSchema.methods.toPublicListing = function () {
+    if (this.service === 'FLAT_SERVICES') return this.toPublicFlatListing();
+
     const visibility = this.visibility;
 
     // Base public data (all visibility levels)
@@ -193,6 +282,7 @@ caseSchema.methods.toPublicListing = function () {
         caseId: this.caseId,
         service: this.service,
         subService: this.subService,
+        category: 'PLOT',
         visibility: this.visibility,
         publicArea: this.publicArea,
         publicCity: this.publicCity,

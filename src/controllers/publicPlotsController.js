@@ -1,51 +1,66 @@
-import Case from '../models/Case.js';
+import fs from 'fs';
+import mongoose from 'mongoose';
+import Case, { listingCategoryFilter, PROPERTY_CATEGORIES } from '../models/Case.js';
 
-// @desc    Search available plots by area
-// @route   GET /api/public/plots/search
+const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// ?category=PLOT|FLAT (case-insensitive); anything else means both
+const parseCategory = (value) => {
+    const upper = String(value || '').toUpperCase();
+    return PROPERTY_CATEGORIES.includes(upper) ? upper : null;
+};
+
+const publicListingQuery = (category) => ({
+    approvalStatus: 'APPROVED',
+    isPublicListing: true,
+    ...listingCategoryFilter(category)
+});
+
+// Load an approved public listing (plot or listable flat) or return null
+const findPublicListing = async (id) => {
+    if (!mongoose.Types.ObjectId.isValid(id)) return null;
+    return Case.findOne({ _id: id, ...publicListingQuery(null) });
+};
+
+// @desc    Search available properties (plots or flats) by area / city
+// @route   GET /api/public/plots/search?area=&city=&category=PLOT|FLAT  (area/city optional)
 // @access  Public
 export const searchPlots = async (req, res) => {
     try {
-        const { area, city, page = 1, limit = 20 } = req.query;
+        const { area, city } = req.query;
+        const category = parseCategory(req.query.category);
+        const pageNum = Math.max(parseInt(req.query.page, 10) || 1, 1);
+        const limitNum = Math.min(Math.max(parseInt(req.query.limit, 10) || 20, 1), 100);
 
-        if (!area && !city) {
-            return res.status(400).json({
-                success: false,
-                error: 'Please provide area or city to search'
-            });
-        }
-
-        const query = {
-            approvalStatus: 'APPROVED',
-            isPublicListing: true
-        };
+        // With no area or city this returns the newest listings (used when the page first opens)
+        const query = publicListingQuery(category);
 
         // Case-insensitive search for area or city
         if (area) {
-            query.publicArea = { $regex: new RegExp(area, 'i') };
+            query.publicArea = { $regex: new RegExp(escapeRegex(area), 'i') };
         }
         if (city) {
-            query.publicCity = { $regex: new RegExp(city, 'i') };
+            query.publicCity = { $regex: new RegExp(escapeRegex(city), 'i') };
         }
-
-        const skip = (parseInt(page) - 1) * parseInt(limit);
 
         const [cases, total] = await Promise.all([
             Case.find(query)
                 .sort({ createdAt: -1 })
-                .skip(skip)
-                .limit(parseInt(limit)),
+                .skip((pageNum - 1) * limitNum)
+                .limit(limitNum),
             Case.countDocuments(query)
         ]);
 
         // Apply visibility filtering
-        const publicListings = cases.map(c => c.toPublicListing());
+        const publicListings = cases.map((c) => c.toPublicListing());
 
         res.json({
             success: true,
             count: publicListings.length,
             total,
-            page: parseInt(page),
-            pages: Math.ceil(total / parseInt(limit)),
+            page: pageNum,
+            pages: Math.ceil(total / limitNum),
+            category: category || 'ALL',
             data: {
                 plots: publicListings
             }
@@ -54,62 +69,76 @@ export const searchPlots = async (req, res) => {
         console.error('Search Plots Error:', error);
         res.status(500).json({
             success: false,
-            error: 'Failed to search plots'
+            error: 'Failed to search properties'
         });
     }
 };
 
-// @desc    Get plot details by ID
+// @desc    Get property details by ID
 // @route   GET /api/public/plots/:id
 // @access  Public
 export const getPlotDetails = async (req, res) => {
     try {
-        const caseData = await Case.findById(req.params.id);
+        const caseData = await findPublicListing(req.params.id);
 
+        // Only approved, public, listable properties are visible
         if (!caseData) {
             return res.status(404).json({
                 success: false,
-                error: 'Plot not found'
+                error: 'Property not found'
             });
         }
-
-        // Only return approved and public listings
-        if (caseData.approvalStatus !== 'APPROVED' || !caseData.isPublicListing) {
-            return res.status(404).json({
-                success: false,
-                error: 'Plot not found'
-            });
-        }
-
-        // Return filtered data based on visibility
-        const publicData = caseData.toPublicListing();
 
         res.json({
             success: true,
             data: {
-                plot: publicData
+                plot: caseData.toPublicListing()
             }
         });
     } catch (error) {
         console.error('Get Plot Details Error:', error);
         res.status(500).json({
             success: false,
-            error: 'Failed to fetch plot details'
+            error: 'Failed to fetch property details'
         });
     }
 };
 
-// @desc    Get popular areas with plot count
-// @route   GET /api/public/plots/popular-areas
+// @desc    Serve a photo of a public flat listing
+// @route   GET /api/public/plots/:id/photos/:filename
+// @access  Public (only for MEDIUM / HIGH visibility listings)
+export const getListingPhoto = async (req, res) => {
+    try {
+        const caseData = await findPublicListing(req.params.id);
+        if (!caseData || !['MEDIUM', 'HIGH'].includes(caseData.visibility)) {
+            return res.status(404).json({ success: false, error: 'Photo not found' });
+        }
+
+        const photo = (caseData.uploadedDocuments || []).find(
+            (doc) => doc.filename === req.params.filename && /^image\//.test(doc.mimetype || '')
+        );
+        if (!photo || !photo.path || !fs.existsSync(photo.path)) {
+            return res.status(404).json({ success: false, error: 'Photo not found' });
+        }
+
+        res.set('Cache-Control', 'public, max-age=3600');
+        res.type(photo.mimetype);
+        res.sendFile(photo.path);
+    } catch (error) {
+        console.error('Get Listing Photo Error:', error);
+        res.status(500).json({ success: false, error: 'Failed to fetch photo' });
+    }
+};
+
+// @desc    Get popular areas with listing count
+// @route   GET /api/public/plots/popular-areas?category=PLOT|FLAT
 // @access  Public
 export const getPopularAreas = async (req, res) => {
     try {
+        const category = parseCategory(req.query.category);
         const areas = await Case.aggregate([
             {
-                $match: {
-                    approvalStatus: 'APPROVED',
-                    isPublicListing: true
-                }
+                $match: publicListingQuery(category)
             },
             {
                 $group: {

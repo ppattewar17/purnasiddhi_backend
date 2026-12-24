@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { nextCaseId, monthPrefix } from '../utils/caseIdSequence.js';
 
 const farmDevelopmentSchema = new mongoose.Schema({
     // Case Management
@@ -204,6 +205,11 @@ const farmDevelopmentSchema = new mongoose.Schema({
         }
     },
 
+    // Customer's overall budget, timeline and notes from the request form
+    estimatedBudget: Number,
+    expectedTimeline: String,
+    additionalRequirements: String,
+
     // Project Timeline
     projectTimeline: {
         projectStartDate: Date,
@@ -339,14 +345,16 @@ farmDevelopmentSchema.index({ status: 1, createdAt: -1 });
 farmDevelopmentSchema.index({ customerId: 1, status: 1 });
 
 // Generate unique case ID
-farmDevelopmentSchema.pre('save', async function (next) {
-    if (!this.caseId) {
-        const year = new Date().getFullYear();
-        const month = String(new Date().getMonth() + 1).padStart(2, '0');
-        const count = await mongoose.model('FarmDevelopment').countDocuments();
-        this.caseId = `FARM-${year}${month}-${String(count + 1).padStart(5, '0')}`;
+// Generate the case ID before validation runs (caseId is required)
+farmDevelopmentSchema.pre('validate', async function (next) {
+    try {
+        if (!this.caseId) {
+            this.caseId = await nextCaseId(mongoose.model('FarmDevelopment'), monthPrefix('FARM'));
+        }
+        next();
+    } catch (error) {
+        next(error);
     }
-    next();
 });
 
 const FarmDevelopment = mongoose.model('FarmDevelopment', farmDevelopmentSchema);

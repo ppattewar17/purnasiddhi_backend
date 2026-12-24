@@ -1,11 +1,16 @@
 import LegalAssistance from '../models/LegalAssistance.js';
 import User from '../models/User.js';
 import mongoose from 'mongoose';
+import { sendSaveError, isPastDate } from '../utils/requestHelpers.js';
 
 // Create new legal assistance request
 export const createLegalAssistance = async (req, res) => {
     try {
         const userId = req.user.id;
+
+        if (isPastDate(req.body.legalServiceDetails?.preferredDate)) {
+            return res.status(400).json({ success: false, error: 'Preferred date cannot be in the past' });
+        }
 
         const legalAssistanceData = {
             customerId: userId,
@@ -32,11 +37,7 @@ export const createLegalAssistance = async (req, res) => {
             data: { legalAssistance }
         });
     } catch (error) {
-        console.error('Create legal assistance error:', error);
-        res.status(500).json({
-            success: false,
-            error: error.message || 'Failed to create legal assistance request'
-        });
+        sendSaveError(res, error, 'Failed to create legal assistance request');
     }
 };
 

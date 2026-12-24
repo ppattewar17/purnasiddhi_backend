@@ -1,12 +1,23 @@
 import CompanyPartnership from '../models/CompanyPartnership.js';
+import { pickFields, sendSaveError } from '../utils/requestHelpers.js';
+
+// Fields a company may send on the request form
+const COMPANY_FIELDS = [
+    'companyDetails', 'contactPerson', 'partnershipType', 'propertyDetails', 'documents', 'saleTerms',
+    'landOwnerPartnership', 'soleSelling', 'developmentPartnership', 'jointVenture', 'financial', 'projectTimeline', 'additionalInfo'
+];
 
 // @desc    Create company partnership request
 // @route   POST /api/company-partnership
 // @access  Private
 export const createCompanyPartnership = async (req, res) => {
     try {
+        const data = pickFields(req.body, COMPANY_FIELDS);
+        if (data.additionalInfo === undefined && req.body.remarks) data.additionalInfo = req.body.remarks;
+        if (data.projectTimeline) data.projectTimeline = pickFields(data.projectTimeline, ['expectedDuration', 'proposedStartDate', 'phasedDevelopment']);
+
         const companyPartnership = new CompanyPartnership({
-            ...req.body,
+            ...data,
             customerId: req.user._id,
             status: 'SUBMITTED'
         });
@@ -19,12 +30,7 @@ export const createCompanyPartnership = async (req, res) => {
             data: { companyPartnership }
         });
     } catch (error) {
-        console.error('Error creating company partnership:', error);
-        res.status(500).json({
-            success: false,
-            error: 'Failed to create company partnership request',
-            details: error.message
-        });
+        sendSaveError(res, error, 'Failed to create company partnership request');
     }
 };
 

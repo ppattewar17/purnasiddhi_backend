@@ -33,7 +33,9 @@ export const createVerificationCase = async (req, res) => {
             scope: scope || [],
             searchPeriod: searchPeriod || '15_YEARS',
             pricing: pricing || { totalAmount: 0 },
-            caseStatus: 'DRAFT',
+            // The form is the whole submission (there is no separate "submit" step on the website),
+            // so new requests go straight to the admin as Submitted
+            caseStatus: 'SUBMITTED',
             paymentStatus: 'PAYMENT_PENDING'
         });
 

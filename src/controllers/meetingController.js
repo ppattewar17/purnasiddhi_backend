@@ -78,7 +78,7 @@ export const createMeeting = async (req, res) => {
 
         const populatedMeeting = await Meeting.findById(meeting._id)
             .populate('customerId', 'fullName email phoneNumber')
-            .populate('plotId', 'caseId metadata publicArea publicCity')
+            .populate('plotId', 'caseId service subService metadata publicArea publicCity')
             .populate('assignedTo', 'fullName email')
             .lean();
 
@@ -131,7 +131,7 @@ export const getAllMeetings = async (req, res) => {
         const [meetings, total] = await Promise.all([
             Meeting.find(query)
                 .populate('customerId', 'fullName email phoneNumber')
-                .populate('plotId', 'caseId metadata publicArea publicCity')
+                .populate('plotId', 'caseId service subService metadata publicArea publicCity')
                 .populate('assignedTo', 'fullName email')
                 .populate('leadId', 'leadId status priority')
                 .sort({ date: 1, startTime: 1 })
@@ -179,7 +179,7 @@ export const getTodaysMeetings = async (req, res) => {
             status: 'SCHEDULED'
         })
             .populate('customerId', 'fullName email phoneNumber')
-            .populate('plotId', 'caseId metadata publicArea publicCity')
+            .populate('plotId', 'caseId service subService metadata publicArea publicCity')
             .populate('assignedTo', 'fullName email')
             .populate('leadId', 'leadId status priority')
             .sort({ startTime: 1 })
@@ -222,7 +222,7 @@ export const getUpcomingMeetings = async (req, res) => {
             status: 'SCHEDULED'
         })
             .populate('customerId', 'fullName email phoneNumber')
-            .populate('plotId', 'caseId metadata publicArea publicCity')
+            .populate('plotId', 'caseId service subService metadata publicArea publicCity')
             .populate('assignedTo', 'fullName email')
             .populate('leadId', 'leadId status priority')
             .sort({ date: 1, startTime: 1 })

@@ -1,12 +1,30 @@
 import SiteVisit from '../models/SiteVisit.js';
+import { pickFields, sendSaveError, isPastDate } from '../utils/requestHelpers.js';
+
+// Fields a customer may send when requesting a visit
+const SITE_VISIT_FIELDS = [
+    'visitType', 'customerDetails', 'siteDetails', 'visitPurpose', 'measurementDetails',
+    'scheduling', 'teamRequirements', 'documentsToVerify', 'additionalRequirements'
+];
 
 export const createSiteVisit = async (req, res) => {
     try {
-        const siteVisit = new SiteVisit({ ...req.body, customerId: req.user.id, status: 'PENDING' });
+        const data = pickFields(req.body, SITE_VISIT_FIELDS);
+        const scheduling = data.scheduling || {};
+        if (!scheduling.preferredDate) {
+            return res.status(400).json({ success: false, error: 'Preferred visit date is required' });
+        }
+        if (isPastDate(scheduling.preferredDate) || isPastDate(scheduling.alternateDate)) {
+            return res.status(400).json({ success: false, error: 'Visit dates cannot be in the past' });
+        }
+        // Only the customer's preferences are accepted; the team schedules the visit
+        data.scheduling = pickFields(scheduling, ['preferredDate', 'alternateDate', 'preferredTime', 'urgency']);
+
+        const siteVisit = new SiteVisit({ ...data, customerId: req.user.id, status: 'PENDING' });
         await siteVisit.save();
         res.status(201).json({ success: true, message: 'Site visit request created successfully', data: { siteVisit } });
     } catch (error) {
-        res.status(500).json({ success: false, error: 'Failed to create site visit', details: error.message });
+        sendSaveError(res, error, 'Failed to create site visit');
     }
 };
 
@@ -85,6 +103,37 @@ export const addInspectionReport = async (req, res) => {
         res.json({ success: true, message: 'Inspection report added successfully', data: { siteVisit } });
     } catch (error) {
         res.status(500).json({ success: false, error: 'Failed to add report' });
+    }
+};
+
+// Admin approves or rejects a site visit request (used by Comprehensive Services)
+export const updateApprovalStatus = async (req, res) => {
+    try {
+        const { approvalStatus, rejectionReason } = req.body;
+        if (!['APPROVED', 'REJECTED'].includes(approvalStatus)) {
+            return res.status(400).json({ success: false, error: 'approvalStatus must be APPROVED or REJECTED' });
+        }
+        if (approvalStatus === 'REJECTED' && !String(rejectionReason || '').trim()) {
+            return res.status(400).json({ success: false, error: 'Rejection reason is required' });
+        }
+
+        const siteVisit = await SiteVisit.findById(req.params.id);
+        if (!siteVisit) return res.status(404).json({ success: false, error: 'Site visit not found' });
+
+        siteVisit.approvalStatus = approvalStatus;
+        if (approvalStatus === 'APPROVED') {
+            // Approved visits move on; scheduling/team assignment happen next
+            if (siteVisit.status === 'PENDING') siteVisit.status = 'IN_PROGRESS';
+            siteVisit.rejectionReason = undefined;
+        } else {
+            siteVisit.status = 'CANCELLED';
+            siteVisit.rejectionReason = String(rejectionReason).trim();
+        }
+        await siteVisit.save();
+        res.json({ success: true, message: `Site visit ${approvalStatus.toLowerCase()} successfully`, data: { siteVisit } });
+    } catch (error) {
+        console.error('Site visit approval error:', error);
+        res.status(500).json({ success: false, error: 'Failed to update approval' });
     }
 };
 

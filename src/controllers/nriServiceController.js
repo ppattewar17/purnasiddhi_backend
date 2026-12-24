@@ -1,16 +1,38 @@
 import NRIService from '../models/NRIService.js';
+import { pickFields, sendSaveError } from '../utils/requestHelpers.js';
+
+// Fields a customer may send on the NRI request form
+const NRI_FIELDS = ['nriDetails', 'propertyDetails', 'inspectionRequest', 'reportingPreferences', 'additionalRequirements'];
 
 export const createNRIService = async (req, res) => {
     try {
+        const data = pickFields(req.body, NRI_FIELDS);
+
+        // The form sends a list of services; older clients may send one value
+        const raw = req.body.serviceTypes ?? req.body.serviceType;
+        const services = [...new Set((Array.isArray(raw) ? raw : raw ? [raw] : []).map(String))];
+        if (services.length === 0) {
+            return res.status(400).json({ success: false, error: 'Please select at least one service' });
+        }
+
+        // Accept the form's propertyLocation / propertyAddress names too
+        if (data.propertyDetails) {
+            const { propertyLocation, propertyAddress, ...rest } = data.propertyDetails;
+            data.propertyDetails = { ...rest, location: rest.location ?? propertyLocation, address: rest.address ?? propertyAddress };
+        }
+
         const nriService = new NRIService({
-            ...req.body,
+            ...data,
+            serviceType: services[0],
+            serviceTypes: services,
+            inspection: { inspectionRequired: !!data.inspectionRequest },
             customerId: req.user.id,
             status: 'PENDING'
         });
         await nriService.save();
         res.status(201).json({ success: true, message: 'NRI service created successfully', data: { nriService } });
     } catch (error) {
-        res.status(500).json({ success: false, error: 'Failed to create NRI service', details: error.message });
+        sendSaveError(res, error, 'Failed to create NRI service');
     }
 };
 

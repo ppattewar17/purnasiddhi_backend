@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import PlotInterest from '../models/PlotInterest.js';
-import Case from '../models/Case.js';
+import Case, { PROPERTY_CATEGORIES } from '../models/Case.js';
 import User from '../models/User.js';
 import CallHistory from '../models/CallHistory.js';
 import Meeting from '../models/Meeting.js';
@@ -26,8 +26,20 @@ const PLOT_SUMMARY_PROJECTION = {
     'requestData.location': 1,
     'requestData.propertyLocation': 1,
     'requestData.propertyAddress': 1,
-    'requestData.address': 1
+    'requestData.address': 1,
+    // Flat listing fields
+    'requestData.bhkType': 1,
+    'requestData.flatTitle': 1,
+    'requestData.carpetArea': 1,
+    'requestData.askingPrice': 1,
+    'requestData.expectedAskingPrice': 1,
+    'requestData.monthlyRent': 1,
+    'requestData.furnishingStatus': 1,
+    'requestData.floor': 1,
+    'uploadedDocuments.mimetype': 1
 };
+
+const isFlatCase = (plot) => plot?.service === 'FLAT_SERVICES';
 
 const LEADS_BY_PLOT_SORT_FIELDS = ['createdAt', 'updatedAt', 'leadScore', 'status', 'sortingStatus'];
 
@@ -39,8 +51,11 @@ const buildPlotSummary = (plot) => {
 
     const requestData = plot.requestData || {};
     const metadata = plot.metadata || {};
-    const propertyType =
-        requestData.propertyType || metadata.propertyType || plot.subService || plot.service || 'Plot';
+    const isFlat = isFlatCase(plot);
+    const isRent = plot.subService === 'FLAT_RENT_LANDLORD';
+    const propertyType = isFlat
+        ? `${requestData.bhkType ? `${requestData.bhkType} ` : ''}Flat${isRent ? ' for Rent' : ''}`
+        : requestData.propertyType || metadata.propertyType || plot.subService || plot.service || 'Plot';
 
     const addressParts = [
         requestData.propertyAddress ||
@@ -55,11 +70,18 @@ const buildPlotSummary = (plot) => {
         .map((part) => String(part).trim());
     const address = [...new Set(addressParts)].join(', ');
 
-    const rawSize = requestData.plotSize || metadata.plotSize;
+    const rawSize = isFlat ? requestData.carpetArea : requestData.plotSize || metadata.plotSize;
     let size = rawSize ? String(rawSize) : null;
-    if (size && requestData.areaUnit && !/[a-z]/i.test(size)) {
+    if (size && isFlat && !/[a-z]/i.test(size)) {
+        size = `${size} sq.ft carpet`;
+    } else if (size && requestData.areaUnit && !/[a-z]/i.test(size)) {
         size = `${size} ${requestData.areaUnit}`;
     }
+
+    const flatPrice = isRent
+        ? requestData.monthlyRent && `₹${requestData.monthlyRent}/month`
+        : requestData.askingPrice || requestData.expectedAskingPrice;
+    const photoCount = (plot.uploadedDocuments || []).filter((d) => /^image\//.test(d.mimetype || '')).length;
 
     return {
         _id: plot._id,
@@ -68,11 +90,17 @@ const buildPlotSummary = (plot) => {
         propertyType,
         service: plot.service,
         subService: plot.subService,
+        category: isFlat ? 'FLAT' : 'PLOT',
+        listingType: isFlat ? (isRent ? 'RENT' : 'SALE') : null,
+        bhkType: isFlat ? requestData.bhkType || null : null,
+        furnishingStatus: isFlat ? requestData.furnishingStatus || null : null,
+        floor: isFlat ? requestData.floor || null : null,
+        photoCount,
         address: address || null,
         area: plot.publicArea || null,
         city: plot.publicCity || null,
         size,
-        price: requestData.expectedPrice || metadata.budget || null,
+        price: (isFlat ? flatPrice : requestData.expectedPrice) || metadata.budget || null,
         approvalStatus: plot.approvalStatus,
         visibility: plot.visibility
     };
@@ -341,7 +369,16 @@ export const getPlotWiseInterests = async (req, res) => {
             }
         ]);
 
-        const plots = plotWiseData.map(({ sortingGenuine, sortingPending, sortingMaybe, sortingNotInterested, ...rest }) => ({
+        // ?category=PLOT|FLAT narrows the cards; counts for both are always returned for the tabs
+        const requested = String(req.query.category || '').toUpperCase();
+        const category = PROPERTY_CATEGORIES.includes(requested) ? requested : null;
+        const categoryOf = (group) => (isFlatCase(group.plotDetails) ? 'FLAT' : 'PLOT');
+        const categoryCounts = { PLOT: 0, FLAT: 0 };
+        plotWiseData.forEach((group) => {
+            categoryCounts[categoryOf(group)] += 1;
+        });
+
+        const plots = plotWiseData.filter((group) => !category || categoryOf(group) === category).map(({ sortingGenuine, sortingPending, sortingMaybe, sortingNotInterested, ...rest }) => ({
             ...rest,
             plot: buildPlotSummary(rest.plotDetails) || { _id: rest._id, caseId: null, name: 'Plot no longer available' },
             sortingCounts: {
@@ -354,7 +391,7 @@ export const getPlotWiseInterests = async (req, res) => {
 
         res.json({
             success: true,
-            data: { plots }
+            data: { plots, categoryCounts, category: category || 'ALL' }
         });
     } catch (error) {
         console.error('Error fetching plot-wise data:', error);
@@ -866,7 +903,7 @@ export const addFollowUp = async (req, res) => {
 
             meeting = await Meeting.findById(created._id)
                 .populate('customerId', 'fullName email phoneNumber')
-                .populate('plotId', 'caseId publicArea publicCity')
+                .populate('plotId', 'caseId service subService publicArea publicCity')
                 .populate('assignedTo', 'fullName email')
                 .lean();
         }

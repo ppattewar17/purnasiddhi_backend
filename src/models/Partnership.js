@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { nextCaseId, monthPrefix } from '../utils/caseIdSequence.js';
 
 const partnershipSchema = new mongoose.Schema({
     // Case Management
@@ -27,6 +28,7 @@ const partnershipSchema = new mongoose.Schema({
         fullName: { type: String, required: true },
         contactNumber: { type: String, required: true }, // Private
         email: { type: String },
+        alternateNumber: { type: String }, // Private
         aadhaarNumber: { type: String, select: false }, // Highly Private
         panNumber: { type: String, select: false }, // Highly Private
         address: {
@@ -41,10 +43,18 @@ const partnershipSchema = new mongoose.Schema({
     propertyDetails: {
         propertyType: {
             type: String,
-            enum: ['PLOT', 'FLAT', 'COMMERCIAL', 'AGRICULTURAL', 'INDUSTRIAL'],
+            enum: ['PLOT', 'FLAT', 'COMMERCIAL', 'AGRICULTURAL', 'INDUSTRIAL',
+                'RESIDENTIAL_PLOT', 'COMMERCIAL_PLOT', 'AGRICULTURAL_LAND', 'INDUSTRIAL_PLOT', 'FARMHOUSE'],
             required: true
         },
         location: { type: String, required: true },
+        village: String,
+        taluka: String,
+        district: String,
+        gatNumber: String,
+        plotSize: String,
+        roadAccess: String,
+        propertyDescription: String,
         area: String, // e.g., "5000 sq.ft"
         dimensions: String,
         surveyNumber: String,
@@ -73,6 +83,25 @@ const partnershipSchema = new mongoose.Schema({
         documentUrl: String,
         uploadedAt: { type: Date, default: Date.now }
     }],
+
+    // Which papers the owner says they have (request form checkboxes)
+    documentsAvailable: {
+        has712: { type: Boolean, default: false },
+        has8A: { type: Boolean, default: false },
+        hasFerfar: { type: Boolean, default: false },
+        hasTitleSearch: { type: Boolean, default: false },
+        hasZoneCertificate: { type: Boolean, default: false },
+        hasSurveyMap: { type: Boolean, default: false }
+    },
+
+    // Selling terms chosen by the owner
+    sellingTerms: {
+        sellingType: { type: String, enum: ['SOLE_SELLING', 'OPEN_LISTING', 'EXCLUSIVE'] },
+        marketingAuthorization: { type: Boolean, default: false },
+        signboardPermission: { type: Boolean, default: false }
+    },
+
+    additionalInfo: String,
 
     // Marketing Details
     marketing: {
@@ -181,14 +210,16 @@ partnershipSchema.index({ customerId: 1, status: 1 });
 partnershipSchema.index({ 'saleTracking.saleStatus': 1 });
 
 // Generate unique case ID
-partnershipSchema.pre('save', async function (next) {
-    if (!this.caseId) {
-        const year = new Date().getFullYear();
-        const month = String(new Date().getMonth() + 1).padStart(2, '0');
-        const count = await mongoose.model('Partnership').countDocuments();
-        this.caseId = `PART-${year}${month}-${String(count + 1).padStart(5, '0')}`;
+// Generate the case ID before validation runs (caseId is required)
+partnershipSchema.pre('validate', async function (next) {
+    try {
+        if (!this.caseId) {
+            this.caseId = await nextCaseId(mongoose.model('Partnership'), monthPrefix('PART'));
+        }
+        next();
+    } catch (error) {
+        next(error);
     }
-    next();
 });
 
 const Partnership = mongoose.model('Partnership', partnershipSchema);
